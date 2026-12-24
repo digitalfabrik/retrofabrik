@@ -1,5 +1,5 @@
 import './hocusPocus'
-import uws from 'uWebSockets.js'
+import uws, {type TemplatedApp, type us_listen_socket} from 'uWebSockets.js'
 import sleep from '../client/utils/sleep'
 import {assetProxyHandler} from './assetProxyHandler'
 import stripeWebhookHandler from './billing/stripeWebhookHandler'
@@ -39,6 +39,14 @@ import {wsHandler} from './wsHandler'
 import {yoga} from './yoga'
 
 const PORT = Number(__PRODUCTION__ ? process.env.PORT : process.env.SOCKET_PORT)
+// unset binds all interfaces
+const LISTEN_HOST = process.env.LISTEN_HOST
+
+const listen = (
+  app: TemplatedApp,
+  port: number,
+  cb: (listenSocket: us_listen_socket | false) => void
+) => (LISTEN_HOST ? app.listen(LISTEN_HOST, port, cb) : app.listen(port, cb))
 
 if (ENABLE_METRICS) {
   if (isNaN(METRICS_PORT)) {
@@ -124,7 +132,7 @@ if (ENABLE_MATTERMOST_FILE_HANDLER) {
 }
 
 if (ENABLE_METRICS) {
-  uws
+  const metricsApp = uws
     .App()
     .get('/metrics', metricsHandler)
     .get('/health', (res) => {
@@ -132,15 +140,13 @@ if (ENABLE_METRICS) {
       res.writeHeader('Content-Type', 'text/plain')
       res.end('OK')
     })
-    .listen(METRICS_PORT, (socket) => {
-      if (socket) {
-        Logger.log(`Metrics server listening on port ${METRICS_PORT}`)
-      } else {
-        Logger.error(
-          `Failed to bind metrics server on port ${METRICS_PORT}; serving without metrics`
-        )
-      }
-    })
+  listen(metricsApp, METRICS_PORT, (socket) => {
+    if (socket) {
+      Logger.log(`Metrics server listening on port ${METRICS_PORT}`)
+    } else {
+      Logger.error(`Failed to bind metrics server on port ${METRICS_PORT}; serving without metrics`)
+    }
+  })
 }
 
-app.any('/*', createSSR).listen(PORT, listenHandler)
+listen(app.any('/*', createSSR), PORT, listenHandler)
