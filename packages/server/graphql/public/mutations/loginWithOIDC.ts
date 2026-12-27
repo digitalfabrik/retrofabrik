@@ -6,6 +6,7 @@ import User from '../../../database/types/User'
 import generateUID from '../../../generateUID'
 import {logins} from '../../../metricsHandler'
 import {USER_PREFERRED_NAME_LIMIT} from '../../../postgres/constants'
+import getUserByOIDCSub from '../../../postgres/queries/getUserByOIDCSub'
 import {getUserByEmail} from '../../../postgres/queries/getUsersByEmails'
 import updateUser from '../../../postgres/queries/updateUser'
 import {setAuthCookie} from '../../../utils/authCookie'
@@ -42,19 +43,32 @@ const loginWithOIDC: MutationResolvers['loginWithOIDC'] = async (
   if (email.length > USER_PREFERRED_NAME_LIMIT) {
     return userErrorResult('EMAIL_INVALID', 'Email is too long')
   }
-  const isEmailVerified = email_verified !== false
+  const isEmailVerified = email_verified === true
 
-  const [existingUser, samlURL] = await Promise.all([
+  const [linkedUser, userWithEmail, samlURL] = await Promise.all([
+    getUserByOIDCSub(sub),
     getUserByEmail(email),
     getSAMLURLFromEmail(email, dataLoader, false)
   ])
   if (samlURL) {
     return userErrorResult('SIGN_IN_WITH_SSO', 'Your organization requires you to login with SSO')
   }
-  if (existingUser) {
-    const {id: viewerId, identities, rol} = existingUser
-    const oidcIdentity = identities.find((identity) => identity.type === AuthIdentityTypeEnum.OIDC)
-    if (!oidcIdentity) {
+  if (!linkedUser) {
+    // only the sub identifies a person. The email may create or link an account only when the provider vouches for it
+    if (!isEmailVerified) {
+      throw new GraphQLError(
+        'Your email address is not verified by the identity provider. Verify it there and sign in again',
+        {extensions: {code: 'FORBIDDEN'}}
+      )
+    }
+    if (userWithEmail) {
+      const {id: userWithEmailId, identities} = userWithEmail
+      if (identities.some((identity) => identity.type === AuthIdentityTypeEnum.OIDC)) {
+        throw new GraphQLError(
+          'The account with this email address is linked to a different identity provider user',
+          {extensions: {code: 'FORBIDDEN'}}
+        )
+      }
       const [bestIdentity] = identities
       // the existing account could belong to a squatter. If it's theirs, they need to verify the email
       if (bestIdentity && !bestIdentity.isEmailVerified) {
@@ -66,8 +80,12 @@ const loginWithOIDC: MutationResolvers['loginWithOIDC'] = async (
         })
       }
       identities.push(new AuthIdentityOIDC({id: sub, isEmailVerified})) // mutative
-      await updateUser({identities: identities.map((id) => JSON.stringify(id))}, viewerId)
+      await updateUser({identities: identities.map((id) => JSON.stringify(id))}, userWithEmailId)
     }
+  }
+  const existingUser = linkedUser ?? userWithEmail
+  if (existingUser) {
+    const {id: viewerId, rol} = existingUser
     const tms = await dataLoader.get('teamIdsByUserId').load(viewerId)
     context.authToken = new AuthToken({sub: viewerId, rol, tms})
     setAuthCookie(context, context.authToken)
