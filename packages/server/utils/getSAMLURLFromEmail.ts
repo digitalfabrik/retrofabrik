@@ -24,6 +24,8 @@ const getSAMLURLFromEmail = async (
   dataLoader: DataLoaderWorker,
   isInvited?: boolean | null
 ) => {
+  // leftover SAML config must not block the other login methods
+  if (process.env.AUTH_SSO_DISABLED === 'true') return null
   if (isSingleTenantSSO) {
     // For PPMI use
     const pg = getKysely()

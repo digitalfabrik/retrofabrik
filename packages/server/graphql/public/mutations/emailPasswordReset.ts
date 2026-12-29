@@ -58,7 +58,7 @@ const emailPasswordReset: MutationResolvers['emailPasswordReset'] = async (
   }
   const domain = getSSODomainFromEmail(email)
   const saml = domain ? await dataLoader.get('samlByDomain').load(domain) : null
-  const samlDomainExists = !!saml?.metadata
+  const samlDomainExists = process.env.AUTH_SSO_DISABLED !== 'true' && !!saml?.metadata
 
   if (samlDomainExists) {
     return noEmailSent('SIGN_IN_WITH_SSO', 'Your organization requires you to login with SSO')
